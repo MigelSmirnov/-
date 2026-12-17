@@ -1,7 +1,11 @@
 # HANDOFF
 
-Version: 81
-Updated: 2026-10-28
+Version: 82
+Updated: 2026-12-17
+
+## Homepage design archive
+
+[Day and night concepts](sandbox/home-redesign/day-night/README.md) document the hero, image-free services and portfolio. Sandbox only. No deployment.
 
 ## Session rule
 

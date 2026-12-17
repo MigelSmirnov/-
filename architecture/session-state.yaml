@@ -1,5 +1,10 @@
-version: 85
-updated_at: 2026-10-28T00:00:00Z
+version: 86
+updated_at: 2026-12-17T00:00:00Z
+homepage_design_20261217:
+  status: sandbox-only
+  path: sandbox/home-redesign/day-night/README.md
+  verification: "Four PNG blob IDs matched local git hashes. Documentation and design archive only. Site checks not run."
+  deployed: false
 project_tracking_article_20261028:
   status: prepared-not-deployed
   article_id: article-project-tracking
