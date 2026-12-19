@@ -1,6 +1,7 @@
-version: 101
-updated_at: 2026-12-08
+version: 102
+updated_at: 2026-12-19
 presupro_public_pilot:
+  package_preview: {local_tests: 44, deployed: false, migration_verified: false}
   branch: agent/presupro-public
   status: discovery-in-progress
   manifest_commit: cebb4311d22862b82c77926f052a89f4d52018d6

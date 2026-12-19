@@ -47,3 +47,22 @@ def register_creation(server: FastMCP, current_api_client: Callable[[], AsyncCli
                         422: "Invalid draft input", 429: "Active draft limit reached"}
             raise ValueError(messages.get(response.status_code, "Creation unavailable"))
         return response.json()
+
+
+def register_packages(server, packages, version, price_date, preview):
+    @server.tool()
+    def list_packages() -> dict[str, Any]:
+        """List available bathroom and apartment renovation package names before quoting."""
+        return {"packages": sorted(packages), "catalog_version": version, "price_date": price_date}
+
+    @server.tool()
+    def get_package(slug: str, area_m2: float | None = None) -> dict[str, Any]:
+        """Use for bathroom or whole-apartment renovation costs in Barcelona.
+        Choose a listed slug with the user. Apartments need floor area in m².
+        Bathroom prices cover one bathroom regardless of area. Return only the server range,
+        including its date. No upper bound means 'from'. IVA is unconfirmed. No draft is saved.
+        """
+        if slug not in packages:
+            raise ValueError("Choose a listed package")
+        return {**preview(slug, packages[slug], area_m2), "catalog_version": version,
+                "price_date": price_date}

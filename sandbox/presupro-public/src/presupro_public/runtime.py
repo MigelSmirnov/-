@@ -1,5 +1,10 @@
 """ASGI application factory for the authenticated PresuPro MCP endpoint."""
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
+from datetime import date
+import asyncio
+import hashlib
+import sqlite3
+from presupro_public.calculation import package_preview
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -14,7 +19,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from presupro_public.api import calculation_router, creation_router
 from presupro_public.draft_repository import DraftRepository
 from presupro_public.identity import DraftTokenVerifier
-from presupro_public.mcp import register_calculation, register_creation
+from presupro_public.mcp import register_calculation, register_creation, register_packages
 
 
 def current_owner() -> str:
@@ -31,7 +36,7 @@ def current_write_owner() -> str:
     return owner
 
 
-def create_app(*, issuer: str, resource: str, public_key: str, owner_key: bytes, database: Path):
+def create_app(*, issuer: str, resource: str, public_key: str, owner_key: bytes, database: Path, catalog: Path | None = None):
     address = urlsplit(resource)
     if (address.scheme != "https" or not address.hostname or address.username is not None
             or address.path != "/mcp" or address.query or address.fragment
@@ -51,13 +56,40 @@ def create_app(*, issuer: str, resource: str, public_key: str, owner_key: bytes,
                          allowed_hosts=[address.netloc], allowed_origins=[f"https://{address.netloc}"]))
     register_calculation(server, lambda: client)
     register_creation(server, lambda: client)
+    if catalog is not None:
+        with closing(sqlite3.connect(catalog.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("SELECT name FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'").fetchall() != [("public_packages",)]:
+                raise ValueError("Unexpected catalog schema")
+            rows = db.execute("SELECT slug,low,high,price_date FROM public_packages ORDER BY slug").fetchall()
+        allowed = {f"{kind}-{level}" for kind in ("bathroom", "reforma-integral")
+                   for level in ("basic", "standard", "premium")}
+        if len({r[3] for r in rows}) != 1 or len(set(r[0] for r in rows)) != len(rows):
+            raise ValueError("Missing or inconsistent catalog")
+        packages = {}
+        for slug, low, high, stamp in rows:
+            if (slug not in allowed or type(low) is not int or low <= 0 or
+                    (high is not None and (type(high) is not int or high < low))):
+                raise ValueError("Invalid package")
+            packages[slug] = (low, high)
+        register_packages(server, packages, hashlib.sha256(repr(rows).encode()).hexdigest(),
+                          date.fromisoformat(rows[0][3]).isoformat(), package_preview)
     app = server.streamable_http_app()
     original_lifespan = app.router.lifespan_context
+
+    async def cleanup():
+        while True:
+            await asyncio.sleep(3600)
+            await asyncio.to_thread(repo.purge_expired)
 
     @asynccontextmanager
     async def with_client(app):
         async with client, original_lifespan(app):
-            yield
+            async with asyncio.TaskGroup() as group:
+                task = group.create_task(cleanup())
+                try:
+                    yield
+                finally:
+                    task.cancel()
 
     app.router.lifespan_context = with_client
     return app
@@ -70,5 +102,6 @@ def from_environment():
         resource=os.environ["PRESUPRO_RESOURCE"],
         public_key=Path(os.environ["PRESUPRO_PUBLIC_KEY_FILE"]).read_text(),
         owner_key=Path(os.environ["PRESUPRO_OWNER_KEY_FILE"]).read_bytes(),
+        catalog=Path(os.environ["PRESUPRO_CATALOG_DB"]) if os.getenv("PRESUPRO_CATALOG_DB") else None,
         database=Path(os.environ["PRESUPRO_DRAFT_DB"]),
     )

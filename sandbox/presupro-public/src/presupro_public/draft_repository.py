@@ -15,6 +15,15 @@ class DraftRepository:
     def __init__(self, database: Path):
         self.database = database
         with closing(sqlite3.connect(database)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            objects = {row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'")}
+            schema = {"fixed_drafts": ["owner", "id", "expires_at", "revision", "zones"],
+                      "fixed_create_requests": ["owner", "request_id", "digest", "draft_id"]}
+            if objects and (objects != set(schema) or any(
+                    [r[1] for r in db.execute(f"PRAGMA table_info({table})")] != columns
+                    for table, columns in schema.items())):
+                raise ValueError("Unexpected draft database schema")
             db.execute("""CREATE TABLE IF NOT EXISTS fixed_drafts (
                 owner TEXT NOT NULL, id TEXT NOT NULL, expires_at INTEGER NOT NULL,
                 revision INTEGER NOT NULL, zones TEXT NOT NULL, PRIMARY KEY(owner, id))""")
@@ -22,6 +31,15 @@ class DraftRepository:
             db.execute("""CREATE TABLE IF NOT EXISTS fixed_create_requests (
                 owner TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL,
                 draft_id TEXT NOT NULL, PRIMARY KEY(owner, request_id))""")
+
+    def purge_expired(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            now = int(time.time())
+            db.execute("""DELETE FROM fixed_create_requests WHERE EXISTS (
+                SELECT 1 FROM fixed_drafts d WHERE d.owner=fixed_create_requests.owner
+                AND d.id=fixed_create_requests.draft_id AND d.expires_at<=?)""", (now,))
+            return db.execute("DELETE FROM fixed_drafts WHERE expires_at<=?", (now,)).rowcount
 
     def create_once(self, owner: str, request_id: str, zones: list[list[FixedLine]]) -> dict:
         payload = json.dumps([[[str(line.quantity), None if line.net_unit_price is None

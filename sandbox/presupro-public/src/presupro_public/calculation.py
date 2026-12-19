@@ -32,3 +32,22 @@ def calculate_fixed_estimate(zones: list[list[FixedLine]]) -> dict:
         "complete": not unpriced,
         "unpriced_items": unpriced,
     }
+
+
+def package_preview(slug, bounds, area_m2=None):
+    """Indicative EUR only. Package tax basis is not declared in the seed."""
+    per_m2 = slug.startswith("reforma-integral-")
+    if per_m2 and area_m2 is None:
+        return {"package": slug, "required": ["area_m2"]}
+    quantity = Decimal(str(area_m2)) if per_m2 else Decimal(1)
+    if not quantity.is_finite() or not 0 < quantity <= 100000:
+        raise ValueError("Invalid area")
+
+    def total(price):
+        if price is None:
+            return None
+        return str((quantity * price).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+    return {"package": slug, "indicative": True, "currency": "EUR",
+            "basis": "m2" if per_m2 else "bathroom", "quantity": str(quantity),
+            "from": total(bounds[0]), "to": total(bounds[1]), "iva": "unconfirmed"}

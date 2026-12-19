@@ -1,7 +1,7 @@
 # HANDOFF
 
-Version: 97
-Updated: 2026-12-08
+Version: 98
+Updated: 2026-12-19
 
 ## Session rule
 
@@ -11,6 +11,10 @@ Every working session must end by updating:
 - `architecture/session-state.yaml`
 
 This is a living handoff. Historical detail belongs in commits and architecture artifacts.
+
+## Package preview pilot, 2026-12-19
+
+44 local tests and architecture/index checks passed. Migration readiness remains open. See sandbox/presupro-public/architecture/package-pilot.md. No deployment.
 
 ## PresuPro Public — 2026-12-08
 
