@@ -20,6 +20,54 @@ from presupro_public.runtime import create_app
 
 
 class AuthenticatedDraftTests(unittest.IsolatedAsyncioTestCase):
+    async def test_package_preview(self):
+        from tools.project_packages import project
+        catalog = self.database.with_name("catalog.sqlite3")
+        project({"currency": "EUR", "packages": [
+            dict(slug="bathroom-basic", visible_on_website=True, public_from=10,
+                 price_mode="from", margin="PRIVATE"),
+            dict(slug="reforma-integral-standard", visible_on_website=True,
+                 public_from=20, public_to=30, price_mode="range"),
+            dict(slug="bathroom-premium", visible_on_website=False)]}, catalog, "2026-01-01")
+        self.assertNotIn(b"PRIVATE", catalog.read_bytes())
+        self.app = create_app(database=self.database, catalog=catalog, **self.params)
+        async with self.app.router.lifespan_context(self.app):
+            async with self.client(self.token()) as client:
+                async with streamable_http_client(self.url, http_client=client) as (reader, writer, _):
+                    async with ClientSession(reader, writer) as session:
+                        await session.initialize()
+                        info = (await session.call_tool("list_packages", {})).structuredContent
+                        self.assertEqual(len(info["packages"]), 2)
+                        args = {"slug": "reforma-integral-standard"}
+                        ask = await session.call_tool("get_package", args)
+                        self.assertEqual(ask.structuredContent["required"], ["area_m2"])
+                        result = await session.call_tool("get_package", dict(args, area_m2=2.5))
+                        self.assertEqual(result.structuredContent["from"], "50.00")
+                        self.assertEqual(result.structuredContent["to"], "75.00")
+                        bath = await session.call_tool("get_package", {"slug": "bathroom-basic", "area_m2": 5})
+                        self.assertEqual(bath.structuredContent["from"], "10.00")
+                        self.assertIsNone(bath.structuredContent["to"])
+                        denied = await session.call_tool("get_package", {"slug": "bathroom-premium"})
+                        self.assertTrue(denied.isError)
+
+    async def test_foreign_database_refused(self):
+        import sqlite3
+        from contextlib import closing
+        path = self.database.with_name("other.sqlite3")
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE projects(id TEXT)")
+        before = path.read_bytes()
+        with self.assertRaises(ValueError):
+            DraftRepository(path)
+        self.assertEqual(before, path.read_bytes())
+
+    async def test_expiry_cleanup(self):
+        repo = DraftRepository(self.database)
+        self.assertEqual(repo.purge_expired(), 1)
+        self.assertEqual(repo.purge_expired(), 0)
+        async with self.app.router.lifespan_context(self.app):
+            self.assertFalse((await self.calculate(self.token(), self.draft)).isError)
+
     async def asyncSetUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -30,6 +78,7 @@ class AuthenticatedDraftTests(unittest.IsolatedAsyncioTestCase):
         self.issuer = "https://issuer.example"
         self.url = "https://presupro.example/mcp"
         params = dict(issuer=self.issuer, resource=self.url, public_key=public_key, owner_key=b"x"*32)
+        self.params = params
         verifier = DraftTokenVerifier(**params)
         owner = (await verifier.verify_token(self.token())).subject
         repository = DraftRepository(self.database)
